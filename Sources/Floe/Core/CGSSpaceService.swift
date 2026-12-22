@@ -10,6 +10,8 @@ typealias CGSConnectionID = Int32
 typealias CGSSpaceID = UInt64
 
 private let kCGSSpaceAll: Int32 = 7
+/// Leaves out windows that are ordered out (closed, minimized, hidden).
+private let kCGSWindowsOrderedIn: UInt32 = 0x2
 
 /// `type` value of a regular desktop in `SLSCopyManagedDisplaySpaces`.
 /// Fullscreen app spaces use 4.
@@ -32,6 +34,7 @@ private struct CGSFunctions: @unchecked Sendable {
     typealias CopyDisplaySpacesFunc = @convention(c) (Int32) -> Unmanaged<CFArray>?
     typealias ActiveSpaceFunc = @convention(c) (Int32) -> UInt64
     typealias CopySpacesFunc = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    typealias CopyWindowsFunc = @convention(c) (Int32, UInt32, CFArray, UInt32, UnsafeMutablePointer<UInt64>, UnsafeMutablePointer<UInt64>) -> Unmanaged<CFArray>?
     typealias PerformBridgedOpFunc = @convention(c) (AnyObject) -> Int64
 
     let connectionID: CGSConnectionID
@@ -40,6 +43,7 @@ private struct CGSFunctions: @unchecked Sendable {
     private let copyManagedDisplaySpacesFn: CopyDisplaySpacesFunc?
     private let getActiveSpaceFn: ActiveSpaceFunc?
     private let copySpacesForWindowsFn: CopySpacesFunc?
+    private let copyWindowsFn: CopyWindowsFunc?
 
     /// `nil` when SkyLight lacks the bridged-operation machinery (pre-Tahoe).
     let performBridgedOp: PerformBridgedOpFunc?
@@ -55,6 +59,8 @@ private struct CGSFunctions: @unchecked Sendable {
         copyManagedDisplaySpacesFn = sym("SLSCopyManagedDisplaySpaces", as: CopyDisplaySpacesFunc.self)
         getActiveSpaceFn = sym("SLSGetActiveSpace", as: ActiveSpaceFunc.self)
         copySpacesForWindowsFn = sym("SLSCopySpacesForWindows", as: CopySpacesFunc.self)
+
+        copyWindowsFn = sym("SLSCopyWindowsWithOptionsAndTags", as: CopyWindowsFunc.self)
 
         if let conn = sym("SLSMainConnectionID", as: ConnFunc.self) {
             connectionID = conn()
@@ -88,6 +94,15 @@ private struct CGSFunctions: @unchecked Sendable {
         guard let fn = copySpacesForWindowsFn else { return [] }
         let arr = [NSNumber(value: windowID)] as CFArray
         return fn(connectionID, kCGSSpaceAll, arr)?.takeRetainedValue() as? [UInt64] ?? []
+    }
+
+    /// `nil` if the call isn't available.
+    func shownWindows(onSpaces spaces: [CGSSpaceID]) -> Set<CGWindowID>? {
+        guard let fn = copyWindowsFn else { return nil }
+        var setTags: UInt64 = 0
+        var clearTags: UInt64 = 0
+        let list = spaces.map { NSNumber(value: $0) } as CFArray
+        return (fn(connectionID, 0, list, kCGSWindowsOrderedIn, &setTags, &clearTags)?.takeRetainedValue() as? [CGWindowID]).map(Set.init)
     }
 }
 
@@ -239,6 +254,14 @@ enum CGSSpaceService {
 
     static func spaces(forWindow windowID: CGWindowID) -> [CGSSpaceID] {
         CGSFunctions.shared.spaces(forWindow: windowID)
+    }
+
+    /// Windows you'd see on their desktop, across all desktops. Apps keep
+    /// closed and helper windows around (Teams, Word, Epic Games Launcher)
+    /// that the window list reports like real ones on another desktop.
+    /// `nil` if macOS doesn't tell.
+    static func shownWindows() -> Set<CGWindowID>? {
+        CGSFunctions.shared.shownWindows(onSpaces: displays().flatMap { $0.spaces.map(\.id) })
     }
 
     // MARK: - Window Movement

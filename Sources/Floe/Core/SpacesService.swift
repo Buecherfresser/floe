@@ -236,42 +236,49 @@ final class SpacesService: @unchecked Sendable {
         return true
     }
 
-    /// Whether `space` holds a normal app window other than `windowID`.
-    private func hasOtherWindows(onSpace space: CGSSpaceID, besides windowID: CGWindowID) -> Bool {
+    private struct ListedWindow {
+        let id: CGWindowID
+        let pid: pid_t
+        /// Visible when you're on its desktop, unlike the closed and helper
+        /// windows some apps keep around.
+        let isShown: Bool
+        let spaces: [CGSSpaceID]
+    }
+
+    /// Normal windows, front to back: those of `pid`, or of all regular apps.
+    private func appWindows(_ options: CGWindowListOption = .optionAll, of appPID: pid_t? = nil) -> some Sequence<ListedWindow> {
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        guard let infoList = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] else {
-            return true
-        }
-        return infoList.contains { info in
+        let infoList = CGWindowListCopyWindowInfo([options, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        let shown = CGSSpaceService.shownWindows()
+        return infoList.lazy.compactMap { info in
             guard (info[kCGWindowLayer] as? Int) == 0,
                   (info[kCGWindowAlpha] as? Double ?? 1) > 0,
-                  let id = info[kCGWindowNumber] as? CGWindowID, id != windowID,
-                  let pid = info[kCGWindowOwnerPID] as? pid_t, pid != ownPID,
+                  let id = info[kCGWindowNumber] as? CGWindowID,
+                  let pid = info[kCGWindowOwnerPID] as? pid_t, pid != ownPID, pid == appPID ?? pid,
                   let bounds = info[kCGWindowBounds] as? [String: CGFloat],
                   (bounds["Width"] ?? 0) >= 50, (bounds["Height"] ?? 0) >= 50,
-                  NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular else { return false }
-            return CGSSpaceService.spaces(forWindow: id).contains(space)
+                  appPID != nil || NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular else { return nil }
+            let spaces = CGSSpaceService.spaces(forWindow: id)
+            let isOnScreen = info[kCGWindowIsOnscreen] as? Bool ?? false
+            // Without SkyLight's answer: helper windows sit on every desktop.
+            let isShown = isOnScreen || shown?.contains(id) ?? (spaces.count == 1)
+            return ListedWindow(id: id, pid: pid, isShown: isShown, spaces: spaces)
         }
     }
 
+    /// Whether `space` holds a normal app window other than `windowID`.
+    private func hasOtherWindows(onSpace space: CGSSpaceID, besides windowID: CGWindowID) -> Bool {
+        appWindows().contains { $0.id != windowID && $0.isShown && $0.spaces == [space] }
+    }
+
     /// The app owning the frontmost normal window on `space`, on any desktop.
+    ///
+    /// Only windows really showing on this desktop, and only here, count.
+    /// Taking an app for the front app because of a hidden window activates
+    /// it, it orders its real window front, and the Dock jumps to that
+    /// window's desktop.
     private func frontmostAppPID(onSpace space: CGSSpaceID) -> pid_t? {
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        guard let infoList = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] else {
-            return nil
-        }
-        for info in infoList {
-            guard (info[kCGWindowLayer] as? Int) == 0,
-                  (info[kCGWindowAlpha] as? Double ?? 1) > 0,
-                  let windowID = info[kCGWindowNumber] as? CGWindowID,
-                  let pid = info[kCGWindowOwnerPID] as? pid_t, pid != ownPID,
-                  let bounds = info[kCGWindowBounds] as? [String: CGFloat],
-                  (bounds["Width"] ?? 0) >= 50, (bounds["Height"] ?? 0) >= 50,
-                  NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular,
-                  CGSSpaceService.spaces(forWindow: windowID).contains(space) else { continue }
-            return pid
-        }
-        return nil
+        appWindows().first { $0.isShown && $0.spaces == [space] }?.pid
     }
 
     /// Switching a display's space doesn't move keyboard focus to that display.
@@ -375,7 +382,8 @@ final class SpacesService: @unchecked Sendable {
             Log.error("Spaces: no focused window to move")
             return
         }
-        let current = CGSSpaceService.spaces(forWindow: window.id).first ?? CGSSpaceService.currentSpaceID()
+        let spaces = CGSSpaceService.spaces(forWindow: window.id)
+        let current = spaces.count == 1 ? spaces[0] : CGSSpaceService.currentSpaceID()
         guard let target = CGSSpaceService.adjacentUserSpace(to: current, offset: offset) else {
             Log.info("Spaces: no desktop at offset \(offset) from space \(current)")
             return
@@ -450,7 +458,8 @@ final class SpacesService: @unchecked Sendable {
             }
 
             let visibleSpaces = Set(CGSSpaceService.displays().map(\.currentSpace))
-            if let space = CGSSpaceService.spaces(forWindow: windowID).first, !visibleSpaces.contains(space) {
+            let spaces = CGSSpaceService.spaces(forWindow: windowID)
+            if let space = spaces.first, !spaces.contains(where: visibleSpaces.contains) {
                 Log.info("Spaces: focusing \(bundleID) window \(windowID) on space \(space)")
                 focus(space: space)
             } else {
@@ -574,29 +583,14 @@ final class SpacesService: @unchecked Sendable {
     private func mostRecentWindowID(of app: NSRunningApplication) -> CGWindowID? {
         let pid = app.processIdentifier
         let userSpaces = Set(CGSSpaceService.userSpaceIDs())
-
+        // Off-screen buffer windows aren't on any desktop.
+        let onDesktops = appWindows(of: pid).filter { $0.spaces.contains(where: userSpaces.contains) }
+        // An app hidden with Cmd+H shows none of its windows: take any then.
+        let shown = onDesktops.filter(\.isShown)
+        let windows = shown.isEmpty ? onDesktops.filter { $0.spaces.count == 1 } : shown
         // The window this app last had in front, if it's still on a desktop.
-        if let last = WindowHistory.lastWindow(of: pid),
-           CGSSpaceService.spaces(forWindow: last).contains(where: userSpaces.contains) {
-            return last
-        }
-
-        guard let infoList = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] else {
-            return nil
-        }
-        for info in infoList {
-            guard (info[kCGWindowOwnerPID] as? pid_t) == pid,
-                  (info[kCGWindowLayer] as? Int) == 0,
-                  (info[kCGWindowAlpha] as? Double ?? 1) > 0,
-                  let bounds = info[kCGWindowBounds] as? [String: CGFloat],
-                  (bounds["Width"] ?? 0) >= 50, (bounds["Height"] ?? 0) >= 50,
-                  let windowID = info[kCGWindowNumber] as? CGWindowID else { continue }
-            // Helper and off-screen buffer windows aren't on any desktop.
-            if CGSSpaceService.spaces(forWindow: windowID).contains(where: userSpaces.contains) {
-                return windowID
-            }
-        }
-        return nil
+        let last = WindowHistory.lastWindow(of: pid)
+        return (windows.first { $0.id == last } ?? windows.first)?.id
     }
 
     /// After moving a window to a space on another display, its frame still
@@ -658,25 +652,13 @@ final class SpacesService: @unchecked Sendable {
     /// so keyboard input doesn't go to an invisible window.
     @discardableResult
     private func focusFrontmostWindow(onSpace space: CGSSpaceID, excluding excludedID: CGWindowID = 0) -> Bool {
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let infoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[CFString: Any]] else { return false }
-
-        // CGWindowList is ordered front-to-back.
-        for info in infoList {
-            guard let layer = info[kCGWindowLayer] as? Int, layer == 0,
-                  let windowID = info[kCGWindowNumber] as? CGWindowID, windowID != excludedID,
-                  let pid = info[kCGWindowOwnerPID] as? pid_t, pid != ownPID,
-                  NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular,
-                  CGSSpaceService.spaces(forWindow: windowID).contains(space) else { continue }
-
-            Log.info("Spaces: focusing window \(windowID) (pid \(pid)) on space \(space)")
-            FocusFollowsMouse.ignoreCurrentHover()
-            accessibilityService.focusWindow(pid: pid, windowID: windowID)
-            accessibilityService.raiseWindow(pid: pid, windowID: windowID)
-            return true
-        }
-        return false
+        guard let window = appWindows(.optionOnScreenOnly)
+            .first(where: { $0.id != excludedID && $0.spaces.contains(space) }) else { return false }
+        Log.info("Spaces: focusing window \(window.id) (pid \(window.pid)) on space \(space)")
+        FocusFollowsMouse.ignoreCurrentHover()
+        accessibilityService.focusWindow(pid: window.pid, windowID: window.id)
+        accessibilityService.raiseWindow(pid: window.pid, windowID: window.id)
+        return true
     }
 
     // MARK: - Synthetic Keyboard Events
