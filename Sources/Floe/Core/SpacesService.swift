@@ -397,12 +397,20 @@ final class SpacesService: @unchecked Sendable {
             return
         }
 
+        // Already there: moving on to the next window would take the focus
+        // away, and the next hotkey would then hit the wrong window.
+        let spaces = CGSSpaceService.spaces(forWindow: window.id)
+        if spaces.contains(target) {
+            Log.info("Spaces: window \(window.id) is already on space \(target)")
+            if follow { focus(space: target) }
+            return
+        }
+
         Log.info("Spaces: moving window \(window.id) (pid \(window.pid)) to space \(target), follow=\(follow)")
         // The bridged move keeps the window's frame. For a desktop on another
         // display, put the window onto that display first — while it's still
         // reachable through Accessibility — or it stays visible where it was.
-        let source = CGSSpaceService.spaces(forWindow: window.id).first
-        let sourceDisplay = source.flatMap { CGSSpaceService.display(containing: $0)?.identifier }
+        let sourceDisplay = spaces.first.flatMap { CGSSpaceService.display(containing: $0)?.identifier }
         if let targetDisplay = CGSSpaceService.display(containing: target)?.identifier, targetDisplay != sourceDisplay {
             moveOntoDisplay(of: target, window: window)
         }
