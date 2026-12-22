@@ -451,8 +451,7 @@ final class SpacesService: @unchecked Sendable {
     func focusApp(bundleID: String, completion: (@Sendable () -> Void)? = nil) {
         queue.async { [self] in
             defer { completion?() }
-            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
-                  let windowID = mostRecentWindowID(of: app) else {
+            guard let (app, windowID) = mostRecentWindow(ofBundle: bundleID) else {
                 launch(bundleID: bundleID)
                 return
             }
@@ -477,8 +476,7 @@ final class SpacesService: @unchecked Sendable {
         queue.async { [self] in
             let current = spaceUnderCursor()
             Log.info("Spaces: pull \(bundleID) to space \(current) (cursor \(CGEvent(source: nil)?.location ?? .zero))")
-            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
-                  let windowID = mostRecentWindowID(of: app) else {
+            guard let (app, windowID) = mostRecentWindow(ofBundle: bundleID) else {
                 // The app opens its new window wherever it remembers its last
                 // one, often another desktop. Wait for it and bring it here.
                 let existing = Set(windowIDs(ofBundle: bundleID))
@@ -500,8 +498,7 @@ final class SpacesService: @unchecked Sendable {
         bundleID: String, excluding existing: Set<CGWindowID>, to space: CGSSpaceID,
         attempt: Int, completion: (@Sendable () -> Void)?
     ) {
-        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
-           let windowID = mostRecentWindowID(of: app), !existing.contains(windowID) {
+        if let (app, windowID) = mostRecentWindow(ofBundle: bundleID), !existing.contains(windowID) {
             Log.info("Spaces: \(bundleID) opened window \(windowID)")
             pull(windowID: windowID, of: app, to: space)
             completion?()
@@ -575,6 +572,17 @@ final class SpacesService: @unchecked Sendable {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+    }
+
+    /// The app and window a shortcut for `bundleID` should go to. An app can
+    /// run more than once (e.g. Claude with several accounts): the instance
+    /// used last wins, and ones without a window are skipped.
+    private func mostRecentWindow(ofBundle bundleID: String) -> (app: NSRunningApplication, windowID: CGWindowID)? {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        for app in WindowHistory.mostRecentFirst(apps, pid: \.processIdentifier) {
+            if let windowID = mostRecentWindowID(of: app) { return (app, windowID) }
+        }
+        return nil
     }
 
     /// The app's frontmost normal window on any desktop. CGWindowList is
