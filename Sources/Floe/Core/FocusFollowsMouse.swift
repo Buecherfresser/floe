@@ -231,10 +231,9 @@ final class FocusFollowsMouse: @unchecked Sendable {
         WindowHistory.note(pid: pid, windowID: wid)
 
         let ax = accessibilityService
-        let origin = windowInfo.bounds.origin
         DispatchQueue.main.async {
             ax.focusWindow(pid: pid, windowID: wid)
-            ax.raiseWindow(pid: pid, targetOrigin: origin)
+            ax.raiseWindow(pid: pid, windowID: wid)
         }
     }
 
@@ -259,7 +258,6 @@ final class FocusFollowsMouse: @unchecked Sendable {
         let pid: pid_t
         let windowID: CGWindowID
         let ownerName: String?
-        let bounds: CGRect
     }
 
     private func windowUnderPoint(_ point: CGPoint) -> WindowInfo? {
@@ -309,7 +307,7 @@ final class FocusFollowsMouse: @unchecked Sendable {
 
             if bounds.contains(point) {
                 Log.debug("FFM/windowLookup: hit \(ownerName ?? "?") pid=\(pid) wid=\(windowID) bounds=\(bounds)")
-                return WindowInfo(pid: pid, windowID: windowID, ownerName: ownerName, bounds: bounds)
+                return WindowInfo(pid: pid, windowID: windowID, ownerName: ownerName)
             }
         }
 

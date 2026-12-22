@@ -50,65 +50,29 @@ final class AccessibilityService: ObservableObject {
         focusApp(pid: pid)
     }
 
-    /// Raises the specific window of a given app whose position matches `targetOrigin`.
+    /// Raises exactly this window, or nothing if Accessibility doesn't list
+    /// it: raising another window of the app would bring the wrong one forward.
     /// Retries once after a short delay if the first attempt returns an error.
-    nonisolated func raiseWindow(pid: pid_t, targetOrigin: CGPoint) {
-        let result = raiseWindowAttempt(pid: pid, targetOrigin: targetOrigin)
+    nonisolated func raiseWindow(pid: pid_t, windowID: CGWindowID) {
+        let result = raiseWindowAttempt(pid: pid, windowID: windowID)
         if result != .success && result != .noValue {
             Log.debug("AX: raiseWindow first attempt failed (\(result.rawValue)), retrying")
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(5)) { [self] in
-                let retry = self.raiseWindowAttempt(pid: pid, targetOrigin: targetOrigin)
+                let retry = self.raiseWindowAttempt(pid: pid, windowID: windowID)
                 Log.debug("AX: raiseWindow retry result=\(retry.rawValue)")
             }
         }
     }
 
-    private nonisolated func raiseWindowAttempt(pid: pid_t, targetOrigin: CGPoint) -> AXError {
-        let app = AXUIElementCreateApplication(pid)
-
+    private nonisolated func raiseWindowAttempt(pid: pid_t, windowID: CGWindowID) -> AXError {
         var windowsRef: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsRef)
-        guard result == .success,
-              let windows = windowsRef as? [AXUIElement],
-              !windows.isEmpty else {
-            Log.debug("AX: raiseWindow pid=\(pid) — no AX windows (result=\(result.rawValue))")
-            return result
+        let result = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &windowsRef)
+        guard result == .success else { return result }
+        guard let window = (windowsRef as? [AXUIElement])?.first(where: { self.windowID(of: $0) == windowID }) else {
+            Log.debug("AX: raiseWindow pid=\(pid) wid=\(windowID) not listed")
+            return .noValue
         }
-
-        for window in windows {
-            var positionRef: CFTypeRef?
-            let posResult = AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &positionRef)
-            guard posResult == .success, let posVal = positionRef else { continue }
-
-            var position = CGPoint.zero
-            AXValueGetValue(posVal as! AXValue, .cgPoint, &position)
-
-            if abs(position.x - targetOrigin.x) < 2 && abs(position.y - targetOrigin.y) < 2 {
-                let raiseResult = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-                Log.debug("AX: raiseWindow pid=\(pid) matched origin=(\(position.x),\(position.y)) result=\(raiseResult.rawValue)")
-                return raiseResult
-            }
-        }
-
-        let raiseResult = AXUIElementPerformAction(windows[0], kAXRaiseAction as CFString)
-        Log.debug("AX: raiseWindow pid=\(pid) no origin match, raised first window result=\(raiseResult.rawValue)")
-        return raiseResult
-    }
-
-    nonisolated func raiseWindow(pid: pid_t, windowIndex: Int = 0) {
-        let app = AXUIElementCreateApplication(pid)
-
-        var windowsRef: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsRef)
-        guard result == .success,
-              let windows = windowsRef as? [AXUIElement],
-              windowIndex < windows.count else {
-            Log.debug("AX: raiseWindow pid=\(pid) — no windows found (result=\(result.rawValue))")
-            return
-        }
-
-        let raiseResult = AXUIElementPerformAction(windows[windowIndex], kAXRaiseAction as CFString)
-        Log.debug("AX: raiseWindow pid=\(pid) windowIndex=\(windowIndex) result=\(raiseResult.rawValue)")
+        return AXUIElementPerformAction(window, kAXRaiseAction as CFString)
     }
 
     /// Returns the PID of the currently focused application.

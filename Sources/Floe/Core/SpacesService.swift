@@ -668,14 +668,12 @@ final class SpacesService: @unchecked Sendable {
                   let windowID = info[kCGWindowNumber] as? CGWindowID, windowID != excludedID,
                   let pid = info[kCGWindowOwnerPID] as? pid_t, pid != ownPID,
                   NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular,
-                  let boundsDict = info[kCGWindowBounds] as? [String: CGFloat],
                   CGSSpaceService.spaces(forWindow: windowID).contains(space) else { continue }
 
-            let origin = CGPoint(x: boundsDict["X"] ?? 0, y: boundsDict["Y"] ?? 0)
             Log.info("Spaces: focusing window \(windowID) (pid \(pid)) on space \(space)")
             FocusFollowsMouse.ignoreCurrentHover()
             accessibilityService.focusWindow(pid: pid, windowID: windowID)
-            accessibilityService.raiseWindow(pid: pid, targetOrigin: origin)
+            accessibilityService.raiseWindow(pid: pid, windowID: windowID)
             return true
         }
         return false
