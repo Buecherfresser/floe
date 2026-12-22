@@ -8,8 +8,9 @@ import Foundation
 let kSyntheticEventTag: Int64 = 0x574D_5350 // "WMSP"
 
 /// How long to wait for a space switch to become visible before giving up
-/// on the gesture and falling back to the keyboard shortcut.
-private let kSpaceSwitchTimeout: TimeInterval = 0.3
+/// on the gesture and falling back to the keyboard shortcut. Usually takes
+/// under 0.1 s, but a busy Mac has been seen to need a little over 0.3 s.
+private let kSpaceSwitchTimeout: TimeInterval = 0.8
 private let kSpaceSwitchPollInterval: useconds_t = 5_000 // 5 ms
 
 // MARK: - Dock Swipe Gesture Fields
