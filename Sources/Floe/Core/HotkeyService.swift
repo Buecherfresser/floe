@@ -226,12 +226,12 @@ private func hotkeyEventCallback(
     event: CGEvent,
     userInfo: UnsafeMutableRawPointer?
 ) -> Unmanaged<CGEvent>? {
-    guard let userInfo else { return Unmanaged.passRetained(event) }
+    guard let userInfo else { return Unmanaged.passUnretained(event) }
 
     let service = Unmanaged<HotkeyService>.fromOpaque(userInfo).takeUnretainedValue()
 
     if let resultEvent = service.handleEvent(type: type, event: event) {
-        return Unmanaged.passRetained(resultEvent)
+        return Unmanaged.passUnretained(resultEvent)
     }
 
     // nil = event consumed

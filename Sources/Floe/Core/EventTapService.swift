@@ -109,7 +109,7 @@ private func eventTapCallback(
     userInfo: UnsafeMutableRawPointer?
 ) -> Unmanaged<CGEvent>? {
     guard let userInfo else {
-        return Unmanaged.passRetained(event)
+        return Unmanaged.passUnretained(event)
     }
 
     let service = Unmanaged<EventTapService>.fromOpaque(userInfo).takeUnretainedValue()
@@ -117,15 +117,15 @@ private func eventTapCallback(
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
         Log.info("EventTap: tap was disabled (type=\(type.rawValue)), re-enabling")
         service.reenable()
-        return Unmanaged.passRetained(event)
+        return Unmanaged.passUnretained(event)
     }
 
     guard type == .mouseMoved else {
-        return Unmanaged.passRetained(event)
+        return Unmanaged.passUnretained(event)
     }
 
     let location = event.location
     service.handler(location)
 
-    return Unmanaged.passRetained(event)
+    return Unmanaged.passUnretained(event)
 }
