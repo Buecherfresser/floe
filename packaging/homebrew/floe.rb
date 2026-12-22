@@ -3,8 +3,8 @@
 class Floe < Formula
   desc "Tiling window manager for macOS that works with SIP on"
   homepage "https://github.com/Buecherfresser/floe"
-  url "https://github.com/Buecherfresser/floe/archive/refs/tags/v0.1.5.tar.gz"
-  sha256 "03b42677104477af3c7c232a865355d6c1e62f5aa80d0c5eaee6964a80b04af1"
+  url "https://github.com/Buecherfresser/floe/archive/refs/tags/v0.1.6.tar.gz"
+  sha256 "b5624d397ff024f8087bdbd9dbd3457ad5abe8b796df65cb3f98989bd0409f76"
   license "MIT"
   head "https://github.com/Buecherfresser/floe.git", branch: "main"
 
